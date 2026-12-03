@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ricardopadua/gatekeeper/schemas/pix-label.schema.json",
+  "title": "PixLabel",
+  "description": "Ground truth for a Pix transaction, known only by the simulator. Kept apart from the transaction so models cannot see it (no data leakage). Joined by end_to_end_id for training and evaluation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["end_to_end_id", "is_fraud", "scenario"],
+  "properties": {
+    "end_to_end_id": {
+      "$ref": "pix-transaction.schema.json#/$defs/endToEndId"
+    },
+    "is_fraud": {
+      "type": "boolean"
+    },
+    "scenario": {
+      "description": "Which simulator scenario produced the transaction.",
+      "enum": [
+        "LEGIT",
+        "ACCOUNT_TAKEOVER",
+        "SOCIAL_ENGINEERING",
+        "FAKE_CALL_CENTER",
+        "SIM_SWAP",
+        "MULE_ACCOUNT",
+        "BURST",
+        "STRUCTURING",
+        "AMOUNT_ANOMALY"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "is_fraud": { "const": false } } },
+      "then": { "properties": { "scenario": { "const": "LEGIT" } } },
+      "else": { "properties": { "scenario": { "not": { "const": "LEGIT" } } } }
+    }
+  ]
+}
