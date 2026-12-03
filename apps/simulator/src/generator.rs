@@ -4,12 +4,12 @@
 
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Duration, NaiveTime, Utc};
-use rand::seq::IndexedRandom;
 use rand::{RngExt, SeedableRng};
 use rand_distr::{Distribution, Poisson};
 
 use crate::SimRng;
 use crate::behavior::{Ids, brt};
+use crate::mix::Mix;
 use crate::model::{Label, Scenario, Transaction};
 use crate::scenarios;
 use crate::world::World;
@@ -33,20 +33,21 @@ pub struct Record {
     pub label: Label,
 }
 
+impl Record {
+    pub fn new(transaction: Transaction, scenario: Scenario) -> Record {
+        let label = Label {
+            end_to_end_id: transaction.end_to_end_id.clone(),
+            is_fraud: scenario.is_fraud(),
+            scenario,
+        };
+        Record { transaction, label }
+    }
+}
+
 pub fn generate(cfg: &Config) -> Result<Vec<Record>> {
     ensure!(cfg.customers > 0, "customers must be > 0");
-    ensure!(
-        (0.0..=1.0).contains(&cfg.fraud_rate),
-        "fraud_rate must be in [0, 1]"
-    );
-    ensure!(
-        (0.0..=1.0).contains(&cfg.bait_rate),
-        "bait_rate must be in [0, 1]"
-    );
-    ensure!(
-        cfg.fraud_rate + cfg.bait_rate <= 1.0,
-        "fraud_rate + bait_rate must be <= 1"
-    );
+    let mix = Mix::all(cfg.fraud_rate, cfg.bait_rate);
+    mix.validate()?;
 
     let mut rng = SimRng::seed_from_u64(cfg.seed);
     let mut world = World::generate(&mut rng, cfg.customers, cfg.start);
@@ -54,16 +55,9 @@ pub fn generate(cfg: &Config) -> Result<Vec<Record>> {
 
     let mut records = Vec::new();
     for (customer, at) in schedule(&world, cfg, &mut rng) {
-        let scenario = draw_scenario(&world, customer, at, cfg, &mut rng);
-        for transaction in scenarios::build(&mut world, scenario, customer, at, &mut rng, &mut ids)
-        {
-            let label = Label {
-                end_to_end_id: transaction.end_to_end_id.clone(),
-                is_fraud: scenario.is_fraud(),
-                scenario,
-            };
-            records.push(Record { transaction, label });
-        }
+        let scenario = mix.draw(&world, customer, at, &mut rng);
+        let txs = scenarios::build(&mut world, scenario, customer, at, &mut rng, &mut ids);
+        records.extend(txs.into_iter().map(|tx| Record::new(tx, scenario)));
     }
 
     records.sort_by_key(|r| r.transaction.created_at);
@@ -97,27 +91,4 @@ fn schedule(world: &World, cfg: &Config, rng: &mut SimRng) -> Vec<(usize, DateTi
 
     events.sort_by_key(|&(i, at)| (at, i));
     events
-}
-
-fn draw_scenario(
-    world: &World,
-    customer: usize,
-    at: DateTime<Utc>,
-    cfg: &Config,
-    rng: &mut SimRng,
-) -> Scenario {
-    let r: f64 = rng.random();
-    if r < cfg.fraud_rate {
-        // Elderly customers are the preferred target of social-engineering scams.
-        let elderly = world.customers[customer].age_at(at) >= 60;
-        let weight = |s: &Scenario| match s {
-            Scenario::SocialEngineering | Scenario::FakeCallCenter if elderly => 4,
-            _ => 1,
-        };
-        *Scenario::FRAUD.choose_weighted(rng, weight).unwrap()
-    } else if r < cfg.fraud_rate + cfg.bait_rate {
-        *Scenario::BAIT.choose(rng).unwrap()
-    } else {
-        Scenario::Legit
-    }
 }

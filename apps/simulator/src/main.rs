@@ -12,12 +12,15 @@ use gk_simulator::generator::{Config, generate};
 #[derive(Parser)]
 #[command(name = "gk-sim", version, about = "Gatekeeper Pix traffic simulator")]
 struct Cli {
+    /// Defaults to `gui`.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the control panel (packs, queue, live metrics).
+    Gui,
     /// Generate a labeled dataset (dry-run, no gate needed).
     Export {
         #[arg(long, default_value_t = 1_000)]
@@ -41,7 +44,8 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    match Cli::parse().command.unwrap_or(Command::Gui) {
+        Command::Gui => gk_simulator::gui::run().map_err(|e| anyhow::anyhow!("gui: {e}")),
         Command::Export {
             customers,
             days,
