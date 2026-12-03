@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ricardopadua/gatekeeper/schemas/pix-transaction.schema.json",
+  "title": "PixTransaction",
+  "description": "A Pix payment as seen by the payer's bank at decision time. Contains only what is known when the payment is requested: account data, channel signals and the DICT lookup of the payee. History-based signals (velocity, averages, first-time payee) are computed by the gate, never sent here. The ground-truth label lives in pix-label.schema.json to avoid data leakage.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "end_to_end_id",
+    "created_at",
+    "amount_cents",
+    "initiation",
+    "payer",
+    "payee",
+    "device",
+    "session",
+    "network"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "end_to_end_id": {
+      "$ref": "#/$defs/endToEndId"
+    },
+    "created_at": {
+      "description": "When the payer requested the Pix (UTC). Drives the night-time signal (20h-6h local).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "amount_cents": {
+      "description": "Amount in BRL cents. Money is never a float.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "initiation": {
+      "description": "How the Pix was initiated.",
+      "enum": ["MANUAL", "DICT_KEY", "STATIC_QR", "DYNAMIC_QR"]
+    },
+    "payer": {
+      "$ref": "#/$defs/payer"
+    },
+    "payee": {
+      "$ref": "#/$defs/payee"
+    },
+    "device": {
+      "$ref": "#/$defs/device"
+    },
+    "session": {
+      "$ref": "#/$defs/session"
+    },
+    "network": {
+      "$ref": "#/$defs/network"
+    }
+  },
+  "$defs": {
+    "endToEndId": {
+      "description": "Pix E2E ID: 'E' + payer ISPB (8 digits) + yyyyMMddHHmm (12 digits) + 11 alphanumeric chars. Used as the idempotency key.",
+      "type": "string",
+      "pattern": "^E[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$"
+    },
+    "cpf": {
+      "type": "string",
+      "pattern": "^[0-9]{11}$"
+    },
+    "cnpj": {
+      "type": "string",
+      "pattern": "^[0-9]{14}$"
+    },
+    "ispb": {
+      "type": "string",
+      "pattern": "^[0-9]{8}$"
+    },
+    "nullableDateTime": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "payer": {
+      "description": "Payer account data held by the payer's own bank.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document",
+        "account_id",
+        "account_opened_at",
+        "birth_date",
+        "balance_cents",
+        "password_changed_at",
+        "limit_changed_at"
+      ],
+      "properties": {
+        "document": {
+          "$ref": "#/$defs/cpf"
+        },
+        "account_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "account_opened_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "birth_date": {
+          "description": "Elderly clients are frequent social-engineering targets.",
+          "type": "string",
+          "format": "date"
+        },
+        "balance_cents": {
+          "description": "Balance before this Pix. Drives the account-drain signal.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "password_changed_at": {
+          "description": "Last password change, null if never. Recent change suggests account takeover.",
+          "$ref": "#/$defs/nullableDateTime"
+        },
+        "limit_changed_at": {
+          "description": "Last Pix limit increase, null if never.",
+          "$ref": "#/$defs/nullableDateTime"
+        }
+      }
+    },
+    "payee": {
+      "description": "Payee data returned by the DICT lookup the payer's bank performs before sending the Pix.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "key_type",
+        "key_created_at",
+        "document",
+        "person_type",
+        "ispb",
+        "account_opened_at",
+        "fraud_marks"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 77
+        },
+        "key_type": {
+          "enum": ["CPF", "CNPJ", "PHONE", "EMAIL", "EVP"]
+        },
+        "key_created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "document": {
+          "anyOf": [{ "$ref": "#/$defs/cpf" }, { "$ref": "#/$defs/cnpj" }]
+        },
+        "person_type": {
+          "enum": ["NATURAL", "LEGAL"]
+        },
+        "ispb": {
+          "$ref": "#/$defs/ispb"
+        },
+        "account_opened_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "fraud_marks": {
+          "description": "Number of fraud marks / MED infraction reports against this payee in DICT.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "person_type": { "const": "NATURAL" } } },
+          "then": { "properties": { "document": { "$ref": "#/$defs/cpf" } } }
+        },
+        {
+          "if": { "properties": { "person_type": { "const": "LEGAL" } } },
+          "then": { "properties": { "document": { "$ref": "#/$defs/cnpj" } } }
+        }
+      ]
+    },
+    "device": {
+      "description": "Signals collected by the mobile/web app.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "platform",
+        "is_emulator",
+        "is_rooted",
+        "remote_access_active",
+        "on_call",
+        "sim_changed_at",
+        "geo"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "enum": ["ANDROID", "IOS", "WEB"]
+        },
+        "is_emulator": {
+          "type": "boolean"
+        },
+        "is_rooted": {
+          "description": "Rooted (Android) or jailbroken (iOS).",
+          "type": "boolean"
+        },
+        "remote_access_active": {
+          "description": "A remote-access app (screen sharing) is running: fake call-center scam.",
+          "type": "boolean"
+        },
+        "on_call": {
+          "description": "The client is on a phone call while sending the Pix: social engineering.",
+          "type": "boolean"
+        },
+        "sim_changed_at": {
+          "description": "Last SIM card change, null if unknown. Recent change suggests SIM swap.",
+          "$ref": "#/$defs/nullableDateTime"
+        },
+        "geo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lat", "lon"],
+          "properties": {
+            "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+            "lon": { "type": "number", "minimum": -180, "maximum": 180 }
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "started_at", "key_input"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "started_at": {
+          "description": "Login time. Login-to-Pix in seconds suggests automation or takeover.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "key_input": {
+          "description": "How the payee key was entered. Pasted keys are common in scams.",
+          "enum": ["TYPED", "PASTED", "QR", "CONTACT"]
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip", "ip_country", "is_vpn"],
+      "properties": {
+        "ip": {
+          "anyOf": [
+            { "type": "string", "format": "ipv4" },
+            { "type": "string", "format": "ipv6" }
+          ]
+        },
+        "ip_country": {
+          "description": "ISO 3166-1 alpha-2 country of the IP. Compared with device geo.",
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "is_vpn": {
+          "description": "IP belongs to a VPN, proxy or Tor exit node.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
