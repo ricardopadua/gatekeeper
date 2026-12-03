@@ -5,7 +5,7 @@
 //! hide part of their footprint. Without these hard cases a model would score
 //! 100% and teach nothing.
 
-use chrono::{DateTime, Duration, Timelike, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Timelike, Utc};
 use rand::RngExt;
 use rand::seq::IndexedRandom;
 
@@ -317,7 +317,7 @@ fn legit_high_amount(
     tx
 }
 
-/// Honest Pix in the middle of the night (local time).
+/// Honest Pix in the middle of the night (local time), now or at the next night.
 fn legit_night(
     world: &mut World,
     c: usize,
@@ -325,12 +325,19 @@ fn legit_night(
     rng: &mut SimRng,
     ids: &mut Ids,
 ) -> Transaction {
+    // Already night (22h-5h local)? Pay now. Otherwise, the next night window.
     let local = at.with_timezone(&brt());
-    let night = local
-        .with_hour(rng.random_range(0..5))
-        .and_then(|t| t.with_minute(rng.random_range(0..60)))
-        .unwrap_or(local)
-        .with_timezone(&Utc);
+    let night = if local.hour() >= 22 || local.hour() < 5 {
+        at
+    } else {
+        let date = local.date_naive() + Duration::days(1);
+        let time =
+            NaiveTime::from_hms_opt(rng.random_range(0..5), rng.random_range(0..60), 0).unwrap();
+        date.and_time(time)
+            .and_local_timezone(brt())
+            .unwrap()
+            .with_timezone(&Utc)
+    };
     normal(world, c, night, rng, ids)
 }
 
