@@ -14,9 +14,14 @@
       "type": "boolean"
     },
     "scenario": {
-      "description": "Which simulator scenario produced the transaction.",
+      "description": "Which simulator scenario produced the transaction. LEGIT_* are legitimate but suspicious-looking transactions, used to bait false positives.",
       "enum": [
         "LEGIT",
+        "LEGIT_TRAVEL",
+        "LEGIT_NEW_DEVICE",
+        "LEGIT_HIGH_AMOUNT",
+        "LEGIT_NIGHT",
+        "LEGIT_NEW_PAYEE",
         "ACCOUNT_TAKEOVER",
         "SOCIAL_ENGINEERING",
         "FAKE_CALL_CENTER",
@@ -31,8 +36,8 @@
   "allOf": [
     {
       "if": { "properties": { "is_fraud": { "const": false } } },
-      "then": { "properties": { "scenario": { "const": "LEGIT" } } },
-      "else": { "properties": { "scenario": { "not": { "const": "LEGIT" } } } }
+      "then": { "properties": { "scenario": { "pattern": "^LEGIT" } } },
+      "else": { "properties": { "scenario": { "not": { "pattern": "^LEGIT" } } } }
     }
   ]
 }
