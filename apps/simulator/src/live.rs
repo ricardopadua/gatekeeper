@@ -27,7 +27,7 @@ use crate::generator::Record;
 use crate::mix::Mix;
 use crate::model::Scenario;
 use crate::scenarios;
-use crate::stats::Stats;
+use crate::stats::{HISTORY_SECS, Stats};
 use crate::world::World;
 
 // ---------------------------------------------------------------- clock
@@ -201,8 +201,28 @@ pub struct Snapshot {
     pub stats: Stats,
     pub active_customers: usize,
     pub runs: Vec<RunInfo>,
+    /// Pack passes that are running or ended within the chart history.
+    pub segments: Vec<Segment>,
     pub second: u64,
     pub sim_now: DateTime<Utc>,
+}
+
+/// One pass of a pack, in engine seconds. Drawn as a band on the chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub run_id: u64,
+    pub pack: String,
+    pub start: u64,
+    pub end: Option<u64>,
+    pub duration_secs: u64,
+}
+
+impl Segment {
+    /// Share of the pass already elapsed, in [0, 1].
+    pub fn progress(&self, now: u64) -> f32 {
+        let elapsed = self.end.unwrap_or(now).saturating_sub(self.start);
+        (elapsed as f32 / self.duration_secs.max(1) as f32).min(1.0)
+    }
 }
 
 struct Run {
@@ -218,6 +238,7 @@ struct Shared {
     sink: Mutex<DryRunSink>,
     active: AtomicUsize,
     runs: Mutex<Vec<Run>>,
+    segments: Mutex<Vec<Segment>>,
     next_run: AtomicU64,
 }
 
@@ -247,6 +268,7 @@ impl Engine {
             sink: Mutex::new(sink),
             active: AtomicUsize::new(0),
             runs: Mutex::new(Vec::new()),
+            segments: Mutex::new(Vec::new()),
             next_run: AtomicU64::new(1),
         });
 
@@ -354,6 +376,12 @@ impl Engine {
                 .iter()
                 .map(|r| r.info.clone())
                 .collect(),
+            segments: {
+                let now = self.shared.clock.second();
+                let mut segments = self.shared.segments.lock().unwrap();
+                segments.retain(|s| s.end.is_none_or(|end| end + HISTORY_SECS >= now));
+                segments.clone()
+            },
             second: self.shared.clock.second(),
             sim_now: self.shared.clock.now(),
         }
@@ -424,6 +452,13 @@ async fn run_pack(shared: &Arc<Shared>, pack: &Pack, run_id: u64, cancel: &Arc<A
         rand::seq::index::sample(rng, world.customers.len(), n).into_vec()
     };
     let deadline = Instant::now() + Duration::from_secs(pack.duration_secs);
+    shared.segments.lock().unwrap().push(Segment {
+        run_id,
+        pack: pack.name.clone(),
+        start: shared.clock.second(),
+        end: None,
+        duration_secs: pack.duration_secs,
+    });
 
     let mut tasks = JoinSet::new();
     for customer in customers {
@@ -465,6 +500,18 @@ async fn run_pack(shared: &Arc<Shared>, pack: &Pack, run_id: u64, cancel: &Arc<A
         });
     }
     while tasks.join_next().await.is_some() {}
+
+    // A run has at most one open pass at a time.
+    let end = shared.clock.second();
+    if let Some(s) = shared
+        .segments
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s.run_id == run_id && s.end.is_none())
+    {
+        s.end = Some(end);
+    }
 }
 
 /// Sleeps until `target`. Returns false if cancelled or if `deadline` comes first.
