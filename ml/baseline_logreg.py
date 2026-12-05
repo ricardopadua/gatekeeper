@@ -14,8 +14,6 @@ Run:
   .venv/bin/python baseline_logreg.py
 """
 
-from pathlib import Path
-
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, precision_score, recall_score
@@ -23,43 +21,8 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-DATA = Path(__file__).parent / "data"
-
-
-# 1. Load ------------------------------------------------------------------
-
-def load() -> pd.DataFrame:
-    """One row per transaction, with nested JSON flattened (payer.document -> payer_document)."""
-    tx = pd.json_normalize(pd.read_json(DATA / "transactions.jsonl", lines=True).to_dict("records"), sep="_")
-    labels = pd.read_json(DATA / "labels.jsonl", lines=True)
-    return tx.merge(labels, on="end_to_end_id", validate="one_to_one")
-
-
-# 2. Features --------------------------------------------------------------
-
-def features(df: pd.DataFrame) -> pd.DataFrame:
-    """Numbers the model can learn from. Only what the payload carries:
-    no history yet (velocity, customer averages): that is step 2."""
-    created = pd.to_datetime(df["created_at"], utc=True)
-    days = lambda col: (created - pd.to_datetime(df[col], utc=True)).dt.total_seconds() / 86_400  # noqa: E731
-
-    return pd.DataFrame({
-        "amount_reais": df["amount_cents"] / 100,
-        "amount_to_balance": df["amount_cents"] / df["payer_balance_cents"].clip(lower=1),
-        "on_call": df["device_on_call"].astype(int),
-        "remote_access": df["device_remote_access_active"].astype(int),
-        "emulator": df["device_is_emulator"].astype(int),
-        "rooted": df["device_is_rooted"].astype(int),
-        "vpn": df["network_is_vpn"].astype(int),
-        "key_pasted": (df["session_key_input"] == "PASTED").astype(int),
-        "session_seconds": (created - pd.to_datetime(df["session_started_at"], utc=True)).dt.total_seconds(),
-        "payee_fraud_marks": df["payee_fraud_marks"],
-        "payee_key_age_days": days("payee_key_created_at"),
-        "payee_account_age_days": days("payee_account_opened_at"),
-        # Never changed -> treat as very old (10 years).
-        "password_changed_days": days("payer_password_changed_at").fillna(3650),
-        "payer_age_years": days("payer_birth_date") / 365.25,
-    })
+from dataset import load
+from gk_features import payload_features as features
 
 
 def main() -> None:
