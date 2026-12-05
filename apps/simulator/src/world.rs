@@ -166,11 +166,18 @@ fn legit_payee(rng: &mut SimRng, i: usize, start: DateTime<Utc>) -> Payee {
     let legal = rng.random_bool(0.2);
     let document = digits(rng, if legal { 14 } else { 11 });
     let (key, key_type) = pix_key(rng, &document, legal, i);
+    // Noise: some honest payees have just opened their account and key.
+    let new = rng.random_bool(0.10);
+    let (key_days, account_days) = if new {
+        (0..30, 0..60)
+    } else {
+        (180..1800, 365..5000)
+    };
 
     Payee {
         key,
         key_type,
-        key_created_at: start - Duration::days(rng.random_range(180..1800)),
+        key_created_at: start - Duration::days(rng.random_range(key_days)),
         document,
         person_type: if legal {
             PersonType::Legal
@@ -178,7 +185,7 @@ fn legit_payee(rng: &mut SimRng, i: usize, start: DateTime<Utc>) -> Payee {
             PersonType::Natural
         },
         ispb: OTHER_ISPBS.choose(rng).unwrap().to_string(),
-        account_opened_at: start.date_naive() - Duration::days(rng.random_range(365..5000)),
+        account_opened_at: start.date_naive() - Duration::days(rng.random_range(account_days)),
         // Noise: a few honest payees carry an old, unrelated fraud mark.
         fraud_marks: u32::from(rng.random_bool(0.01)),
     }
@@ -188,11 +195,19 @@ fn mule_payee(rng: &mut SimRng, i: usize, start: DateTime<Utc>) -> Payee {
     let legal = rng.random_bool(0.15);
     let document = digits(rng, if legal { 14 } else { 11 });
     let (key, key_type) = pix_key(rng, &document, legal, 900_000 + i);
+    // Many mules are old accounts rented from real people: age alone
+    // must not give them away.
+    let rented = rng.random_bool(0.4);
+    let (key_hours, account_days) = if rented {
+        (24 * 30..24 * 900, 365..4000)
+    } else {
+        (1..24 * 15, 0..45)
+    };
 
     Payee {
         key,
         key_type,
-        key_created_at: start - Duration::hours(rng.random_range(1..24 * 15)),
+        key_created_at: start - Duration::hours(rng.random_range(key_hours)),
         document,
         person_type: if legal {
             PersonType::Legal
@@ -200,9 +215,13 @@ fn mule_payee(rng: &mut SimRng, i: usize, start: DateTime<Utc>) -> Payee {
             PersonType::Natural
         },
         ispb: OTHER_ISPBS.choose(rng).unwrap().to_string(),
-        account_opened_at: start.date_naive() - Duration::days(rng.random_range(0..45)),
+        account_opened_at: start.date_naive() - Duration::days(rng.random_range(account_days)),
         // Some mules are still clean in DICT: they must be caught by behavior.
-        fraud_marks: rng.random_range(0..4),
+        fraud_marks: if rented {
+            rng.random_range(0..2)
+        } else {
+            rng.random_range(0..4)
+        },
     }
 }
 
